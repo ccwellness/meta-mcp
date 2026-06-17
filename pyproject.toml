@@ -1,0 +1,78 @@
+# Tooling configuration only — there is no build backend. The server is launched as
+# ``python server.py`` (MCP) or ``gunicorn "api:create_app()"`` (REST), not installed as a
+# distribution. Dependencies are pinned in requirements.in and locked in requirements.txt
+# (pip-tools, CS-018). Held to the 10QReview coding standards, mirroring the sibling MCP servers.
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "PLR0911",
+    "PLR0912",
+    "PLR0913",
+    "PLR0915",
+    "C901",  # mccabe complexity
+    "SIM102",
+    "SIM103",
+    "E722",
+    "BLE001",  # explicit error handling (CS-007)
+    "T201",    # no print (CS-019)
+    "N801",
+    "N803",
+    "N806",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-statements = 40
+
+[tool.ruff.lint.per-file-ignores]
+# Tests assert freely, use magic numbers, and may have many args/broad excepts.
+"tests/**/*.py" = ["S101", "PLR2004", "PLR0913", "BLE001", "T201"]
+"live_smoke.py" = ["T201"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+disallow_untyped_defs = false
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Strict on the business core; lenient on adapters/tests (tighten module-by-module).
+module = "meta_ads.*"
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: requires live Meta Marketing API access (deselect with -m 'not integration')",
+    "slow: marks tests with notable runtime",
+    "unit: pure unit tests with all external calls mocked",
+]
+
+[tool.coverage.run]
+source = ["meta_ads"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true

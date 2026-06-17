@@ -1,0 +1,21 @@
+# Non-secret account manifest — safe to commit. Maps each canonical account name to its ad
+# account id, the ENV VAR NAME that holds its access token (not the token itself), its
+# conversion action, and a human label. Add one table per account.
+#
+# account_id        : Meta ad account id ("act_<digits>"; a bare digit string is also accepted).
+# token_env         : name of the environment variable holding the access token (set in .env).
+# conversion_action : Meta action type used to derive conversions/CVR/CAC/ROAS, e.g.
+#                     "offsite_conversion.fb_pixel_purchase" or "lead". Omit if none.
+# label             : human-readable name shown by list_accounts (defaults to the name).
+
+[acme]
+account_id = "act_1234567890"
+token_env = "META_ACME_TOKEN"
+conversion_action = "offsite_conversion.fb_pixel_purchase"
+label = "Acme Storefront"
+
+[northwind]
+account_id = "act_0987654321"
+token_env = "META_NORTHWIND_TOKEN"
+conversion_action = "lead"
+label = "Northwind Co."

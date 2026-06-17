@@ -1,0 +1,30 @@
+# Top-level dependencies (intent). Compile to a hashed lockfile (CS-018):
+#   pip-compile --generate-hashes --output-file=requirements.txt requirements.in
+#   pip install --require-hashes -r requirements.txt
+# Bumping a pin is a deliberate, reviewed change — re-compile and commit requirements.txt.
+
+# Core: MCP transport
+mcp==1.28.0
+
+# HTTP client (direct REST to the Graph API, no official SDK)
+httpx==0.28.1
+
+# REST transport
+flask==3.1.3
+gunicorn==23.0.0
+
+# Config
+python-dotenv==1.2.2
+
+# Observability
+structlog==26.1.0
+
+# tomllib is stdlib on Python 3.11+ (no TOML dependency needed)
+
+# Dev / test
+pytest==9.1.0
+pytest-cov==7.1.0
+ruff==0.15.17
+mypy==2.1.0
+pip-tools==7.5.3
+pre-commit==4.4.0
