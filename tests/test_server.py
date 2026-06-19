@@ -31,14 +31,17 @@ _EXPECTED_TOOL_NAMES = {
     "meta_get_budgets",
     "meta_get_performance_over_time",
     "meta_compare_periods",
+    "meta_get_demographics",
+    "meta_get_placements",
+    "meta_get_geography",
 }
 
 
 class TestListTools:
-    def test_returns_six_tools(self, mock_service):
+    def test_returns_nine_tools(self, mock_service):
         with _inject_service(mock_service):
             tools = _run(server.list_tools())
-        assert len(tools) == 6
+        assert len(tools) == 9
 
     def test_tool_names(self, mock_service):
         with _inject_service(mock_service):
@@ -55,6 +58,17 @@ class TestListTools:
             "campaign",
             "adset",
             "ad",
+        ]
+
+    def test_demographics_tool_offers_breakdown_enum(self, mock_service):
+        with _inject_service(mock_service):
+            tools = _run(server.list_tools())
+        tool = next(t for t in tools if t.name == "meta_get_demographics")
+        assert set(tool.inputSchema["required"]) == {"start_date", "end_date"}
+        assert tool.inputSchema["properties"]["breakdown"]["enum"] == [
+            "age",
+            "gender",
+            "age,gender",
         ]
 
 
@@ -99,6 +113,38 @@ class TestCallToolHappyPaths:
             )
         mock_service.get_campaign_performance.assert_called_once_with(
             None, "2025-01-01", "2025-01-31", None, "campaign"
+        )
+
+    def test_demographics_passes_breakdown_and_level(self, mock_service, performance_response):
+        mock_service.get_demographics.return_value = performance_response
+        with _inject_service(mock_service):
+            _run(
+                server.call_tool(
+                    "meta_get_demographics",
+                    {
+                        "account": "acme",
+                        "start_date": "2025-01-01",
+                        "end_date": "2025-01-31",
+                        "breakdown": "age",
+                        "level": "campaign",
+                    },
+                )
+            )
+        mock_service.get_demographics.assert_called_once_with(
+            "acme", "2025-01-01", "2025-01-31", "age", "campaign"
+        )
+
+    def test_placements_defaults_breakdown_and_level(self, mock_service, performance_response):
+        mock_service.get_placements.return_value = performance_response
+        with _inject_service(mock_service):
+            _run(
+                server.call_tool(
+                    "meta_get_placements",
+                    {"start_date": "2025-01-01", "end_date": "2025-01-31"},
+                )
+            )
+        mock_service.get_placements.assert_called_once_with(
+            None, "2025-01-01", "2025-01-31", "publisher_platform", "account"
         )
 
     def test_compare_periods_passes_prior_window(self, mock_service, accounts_response):

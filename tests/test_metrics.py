@@ -117,3 +117,12 @@ def test_percent_delta() -> None:
     assert metrics.percent_delta(150, 100) == 0.5
     assert metrics.percent_delta(50, 100) == -0.5
     assert metrics.percent_delta(10, 0) is None
+
+
+def test_breakdown_keys_splits_dimensions() -> None:
+    assert metrics.breakdown_keys("age") == ["age"]
+    assert metrics.breakdown_keys("age,gender") == ["age", "gender"]
+    assert metrics.breakdown_keys("publisher_platform,platform_position") == [
+        "publisher_platform",
+        "platform_position",
+    ]

@@ -140,6 +140,66 @@ def test_drilldown_level_routes_through_async(single_account_registry, fake_cfg)
     assert resp.to_dict()["data"]["rows"][0]["id"] == "A1"
 
 
+def _ad_perf_row(ad_id: str) -> dict:
+    return {
+        "ad_id": ad_id,
+        "ad_name": "Creative",
+        "impressions": "100",
+        "clicks": "5",
+        "spend": "2",
+        "reach": "90",
+    }
+
+
+def test_ad_level_enriches_rows_with_creative(single_account_registry, fake_cfg) -> None:
+    creatives = [
+        {
+            "id": "A1",
+            "creative": {
+                "thumbnail_url": "https://img.example/thumb.jpg",
+                "instagram_permalink_url": "https://www.instagram.com/p/abc/",
+            },
+        }
+    ]
+
+    def handler(path: str, params: dict | None) -> list[dict]:
+        return creatives if path.endswith("/ads") else []
+
+    fake = FakeClient(handler=handler, async_handler=lambda path, params: [_ad_perf_row("A1")])
+    svc = MetaAdsService(fake, single_account_registry, fake_cfg)
+    row = svc.get_campaign_performance("acme", "2025-01-01", "2025-01-15", level="ad").to_dict()[
+        "data"
+    ]["rows"][0]
+    assert row["thumbnail_url"] == "https://img.example/thumb.jpg"
+    assert row["permalink"] == "https://www.instagram.com/p/abc/"
+
+
+def test_ad_creative_permalink_falls_back_to_facebook(single_account_registry, fake_cfg) -> None:
+    creatives = [{"id": "A1", "creative": {"effective_object_story_id": "100_200"}}]
+
+    def handler(path: str, params: dict | None) -> list[dict]:
+        return creatives if path.endswith("/ads") else []
+
+    fake = FakeClient(handler=handler, async_handler=lambda path, params: [_ad_perf_row("A1")])
+    svc = MetaAdsService(fake, single_account_registry, fake_cfg)
+    row = svc.get_campaign_performance("acme", "2025-01-01", "2025-01-15", level="ad").to_dict()[
+        "data"
+    ]["rows"][0]
+    assert row["permalink"] == "https://www.facebook.com/100_200"
+    assert row["thumbnail_url"] is None
+
+
+def test_campaign_level_is_not_enriched_with_creative(single_account_registry, fake_cfg) -> None:
+    rows = [_campaign_row("C1", "Promo", "25", "10", "500")]
+    fake = FakeClient(handler=lambda path, params: rows)
+    svc = MetaAdsService(fake, single_account_registry, fake_cfg)
+    out = svc.get_campaign_performance("acme", "2025-01-01", "2025-01-31").to_dict()["data"]
+    assert "thumbnail_url" not in out["rows"][0]
+    assert "permalink" not in out["rows"][0]
+    # No ad-object call is made for non-ad levels.
+    assert not any(path.endswith("/ads") for path, _ in fake.paginated_calls)
+
+
 # -- get_account_totals ------------------------------------------------------
 
 
@@ -271,6 +331,95 @@ def test_compare_periods_partial_prior_is_rejected(single_account_registry, fake
     with pytest.raises(MetaAdsServiceError) as exc:
         svc.compare_periods("acme", "2025-02-01", "2025-02-28", prior_start_date="2024-02-01")
     assert exc.value.code == "INVALID_ARGUMENT"
+
+
+# -- breakdowns (demographics / placements / geography) ----------------------
+
+
+def _breakdown_row(dims: dict[str, str], spend: str, conv: str, value: str) -> dict:
+    return {
+        **dims,
+        "impressions": "1000",
+        "clicks": "50",
+        "spend": spend,
+        "reach": "800",
+        "actions": [{"action_type": "offsite_conversion.fb_pixel_purchase", "value": conv}],
+        "action_values": [{"action_type": "offsite_conversion.fb_pixel_purchase", "value": value}],
+        "account_currency": "USD",
+    }
+
+
+def test_demographics_shapes_dimensions_and_passes_breakdown(
+    single_account_registry, fake_cfg
+) -> None:
+    rows = [
+        _breakdown_row({"age": "25-34", "gender": "female"}, "25", "10", "500"),
+        _breakdown_row({"age": "35-44", "gender": "male"}, "50", "5", "300"),
+    ]
+    fake = FakeClient(handler=lambda path, params: rows)
+    svc = MetaAdsService(fake, single_account_registry, fake_cfg)
+    out = svc.get_demographics("acme", "2025-01-01", "2025-01-31").to_dict()
+    data = out["data"]
+    assert data["breakdown"] == "age,gender"
+    assert data["level"] == "account"
+    assert data["row_count"] == 2
+    first = data["rows"][0]
+    assert first["age"] == "25-34"
+    assert first["gender"] == "female"
+    assert first["roas"] == 20.0  # 500 / 25
+    # The breakdowns param is forwarded to the Insights call.
+    assert fake.paginated_calls[0][1]["breakdowns"] == "age,gender"
+
+
+def test_placements_single_dimension(single_account_registry, fake_cfg) -> None:
+    rows = [_breakdown_row({"publisher_platform": "instagram"}, "40", "8", "800")]
+    fake = FakeClient(handler=lambda path, params: rows)
+    svc = MetaAdsService(fake, single_account_registry, fake_cfg)
+    out = svc.get_placements(
+        "acme", "2025-01-01", "2025-01-31", breakdown="publisher_platform"
+    ).to_dict()
+    assert out["data"]["rows"][0]["publisher_platform"] == "instagram"
+    assert fake.paginated_calls[0][1]["breakdowns"] == "publisher_platform"
+
+
+def test_geography_default_breakdown_is_country(single_account_registry, fake_cfg) -> None:
+    rows = [_breakdown_row({"country": "US"}, "30", "6", "600")]
+    fake = FakeClient(handler=lambda path, params: rows)
+    svc = MetaAdsService(fake, single_account_registry, fake_cfg)
+    out = svc.get_geography("acme", "2025-01-01", "2025-01-31").to_dict()
+    assert out["data"]["breakdown"] == "country"
+    assert out["data"]["rows"][0]["country"] == "US"
+
+
+def test_breakdown_rejects_unsupported_value(single_account_registry, fake_cfg) -> None:
+    svc = _service(single_account_registry, fake_cfg)
+    with pytest.raises(MetaAdsServiceError) as exc:
+        svc.get_demographics("acme", "2025-01-01", "2025-01-31", breakdown="country")
+    assert exc.value.code == "INVALID_ARGUMENT"
+
+
+def test_breakdown_at_ad_level_routes_through_async(single_account_registry, fake_cfg) -> None:
+    ad_rows = [
+        {
+            "ad_id": "A1",
+            "ad_name": "Creative",
+            "age": "25-34",
+            "gender": "female",
+            "impressions": "100",
+            "clicks": "5",
+            "spend": "2",
+            "reach": "90",
+        }
+    ]
+    fake = FakeClient(async_handler=lambda path, params: ad_rows)
+    svc = MetaAdsService(fake, single_account_registry, fake_cfg)
+    out = svc.get_demographics(
+        "acme", "2025-01-01", "2025-01-15", breakdown="age,gender", level="ad"
+    ).to_dict()
+    assert len(fake.async_calls) == 1
+    row = out["data"]["rows"][0]
+    assert row["id"] == "A1"
+    assert row["age"] == "25-34"
 
 
 # -- account resolution ------------------------------------------------------

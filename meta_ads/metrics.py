@@ -51,6 +51,45 @@ _METRIC_FIELDS: tuple[str, ...] = (
 
 VALID_LEVELS: frozenset[str] = frozenset(_IDENTITY_FIELDS)
 
+# --- Breakdown dimension keys ------------------------------------------------
+# Delivery breakdowns split each Insights row by a dimension. Meta returns the dimension as an
+# extra top-level row key (e.g. ``row["age"]``), exactly like an identity field, and still
+# splits ``actions``/``action_values`` per bucket so conversions/ROAS are computed per row with
+# no change to ``build_performance_metrics``. The breakdown dimension is requested via the
+# ``breakdowns`` query parameter (not ``fields``).
+AGE = "age"
+GENDER = "gender"
+PUBLISHER_PLATFORM = "publisher_platform"
+PLATFORM_POSITION = "platform_position"
+IMPRESSION_DEVICE = "impression_device"
+COUNTRY = "country"
+REGION = "region"
+
+# Curated allowed breakdown values per tool. Only combinations verified valid against the live
+# Insights edge *with conversion (action) data* are exposed; any other Meta would reject is not
+# offered. NOTE: standalone ``platform_position`` is intentionally absent — Meta rejects it
+# alongside the action_type breakdown our conversion fields carry ((#100) invalid combination);
+# position is obtained via the ``publisher_platform,platform_position`` pairing instead.
+DEMOGRAPHIC_BREAKDOWNS: frozenset[str] = frozenset({AGE, GENDER, "age,gender"})
+PLACEMENT_BREAKDOWNS: frozenset[str] = frozenset(
+    {
+        PUBLISHER_PLATFORM,
+        IMPRESSION_DEVICE,
+        "publisher_platform,platform_position",
+    }
+)
+GEOGRAPHY_BREAKDOWNS: frozenset[str] = frozenset({COUNTRY, REGION})
+
+
+def breakdown_keys(breakdown: str) -> list[str]:
+    """Return the ordered dimension keys to read off each row for a breakdown value.
+
+    A breakdown value is one or more comma-joined dimensions (e.g. ``"age,gender"``); Meta
+    returns each as a separate top-level row key, so a caller reads ``row[k]`` for each key.
+    """
+    return breakdown.split(",")
+
+
 # The figures mirror Ads Manager's default attribution presentation (per Meta's 2025-06-10
 # change, ``use_unified_attribution_setting``/``action_report_time`` are disregarded). Recorded
 # in response metadata and surfaced as a warning so a reader knows the attribution basis.

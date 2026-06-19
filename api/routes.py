@@ -155,3 +155,51 @@ def compare_periods() -> tuple[Response, int]:
             body.get("prior_end_date"),
         )
     )
+
+
+# -- breakdowns (demographics / placements / geography) ----------------------
+
+
+@meta_bp.post("/v1/breakdown/demographics")
+def breakdown_demographics() -> tuple[Response, int]:
+    """Performance split by audience demographics (age/gender)."""
+    body = _json_body()
+    return _ok(
+        _service().get_demographics(
+            body.get("account"),
+            _require(body.get("start_date"), "start_date"),
+            _require(body.get("end_date"), "end_date"),
+            body.get("breakdown", "age,gender"),
+            body.get("level", "account"),
+        )
+    )
+
+
+@meta_bp.post("/v1/breakdown/placements")
+def breakdown_placements() -> tuple[Response, int]:
+    """Performance split by placement (platform/position/device)."""
+    body = _json_body()
+    return _ok(
+        _service().get_placements(
+            body.get("account"),
+            _require(body.get("start_date"), "start_date"),
+            _require(body.get("end_date"), "end_date"),
+            body.get("breakdown", "publisher_platform"),
+            body.get("level", "account"),
+        )
+    )
+
+
+@meta_bp.post("/v1/breakdown/geography")
+def breakdown_geography() -> tuple[Response, int]:
+    """Performance split by geography (country/region)."""
+    body = _json_body()
+    return _ok(
+        _service().get_geography(
+            body.get("account"),
+            _require(body.get("start_date"), "start_date"),
+            _require(body.get("end_date"), "end_date"),
+            body.get("breakdown", "country"),
+            body.get("level", "account"),
+        )
+    )

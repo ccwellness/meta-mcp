@@ -82,10 +82,16 @@ class PerformanceRow:
     id: str | None
     name: str | None
     metrics: PerformanceMetrics
+    # Creative links (``thumbnail_url``/``permalink``), present only for ad-level rows that were
+    # enriched from the ad object; ``None`` (omitted from the dict) at every other level.
+    creative: dict[str, str | None] | None = None
 
     def to_dict(self) -> dict:
-        """Return a flat dict: identity fields then the metric block."""
-        return {"level": self.level, "id": self.id, "name": self.name, **self.metrics.to_dict()}
+        """Return a flat dict: identity fields, the metric block, then any creative links."""
+        row = {"level": self.level, "id": self.id, "name": self.name, **self.metrics.to_dict()}
+        if self.creative:
+            row.update(self.creative)
+        return row
 
 
 @dataclass(frozen=True)
@@ -139,6 +145,34 @@ class TimeSeriesPoint:
         return {
             "date_start": self.date_start,
             "date_stop": self.date_stop,
+            **self.metrics.to_dict(),
+        }
+
+
+@dataclass(frozen=True)
+class BreakdownRow:
+    """One breakdown bucket: its dimension value(s) plus the metric block (demographics etc.).
+
+    ``level`` is one of ``account``/``campaign``/``adset``/``ad``; ``id``/``name`` identify the
+    entity for non-account levels (``None`` at account level). ``breakdowns`` maps each requested
+    dimension to its value for this row (e.g. ``{"age": "25-34", "gender": "female"}``). The
+    dimension values and the metric block are flattened into the row dict so a caller reads a
+    single flat record per bucket, identical in shape to a performance row plus the dimensions.
+    """
+
+    level: str
+    id: str | None
+    name: str | None
+    breakdowns: dict[str, str]
+    metrics: PerformanceMetrics
+
+    def to_dict(self) -> dict:
+        """Return a flat dict: identity fields, the breakdown dimensions, then the metric block."""
+        return {
+            "level": self.level,
+            "id": self.id,
+            "name": self.name,
+            **self.breakdowns,
             **self.metrics.to_dict(),
         }
 

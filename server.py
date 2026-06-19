@@ -153,6 +153,39 @@ def handle_compare_periods(service: MetaAdsService, args: dict) -> ServiceRespon
     )
 
 
+def handle_demographics(service: MetaAdsService, args: dict) -> ServiceResponse:
+    """Fetch performance split by audience demographics (age/gender)."""
+    return service.get_demographics(
+        args.get("account"),
+        _require(args.get("start_date"), "start_date"),
+        _require(args.get("end_date"), "end_date"),
+        args.get("breakdown", "age,gender"),
+        args.get("level", "account"),
+    )
+
+
+def handle_placements(service: MetaAdsService, args: dict) -> ServiceResponse:
+    """Fetch performance split by placement (platform/position/device)."""
+    return service.get_placements(
+        args.get("account"),
+        _require(args.get("start_date"), "start_date"),
+        _require(args.get("end_date"), "end_date"),
+        args.get("breakdown", "publisher_platform"),
+        args.get("level", "account"),
+    )
+
+
+def handle_geography(service: MetaAdsService, args: dict) -> ServiceResponse:
+    """Fetch performance split by geography (country/region)."""
+    return service.get_geography(
+        args.get("account"),
+        _require(args.get("start_date"), "start_date"),
+        _require(args.get("end_date"), "end_date"),
+        args.get("breakdown", "country"),
+        args.get("level", "account"),
+    )
+
+
 HANDLERS: dict[str, Handler] = {
     "meta_list_accounts": handle_list_accounts,
     "meta_get_campaign_performance": handle_campaign_performance,
@@ -160,6 +193,9 @@ HANDLERS: dict[str, Handler] = {
     "meta_get_budgets": handle_get_budgets,
     "meta_get_performance_over_time": handle_performance_over_time,
     "meta_compare_periods": handle_compare_periods,
+    "meta_get_demographics": handle_demographics,
+    "meta_get_placements": handle_placements,
+    "meta_get_geography": handle_geography,
 }
 
 
@@ -181,7 +217,8 @@ def _performance_tool() -> Tool:
         name="meta_get_campaign_performance",
         description=(
             "Per-entity Meta ad performance for an account over a date range, at the chosen "
-            f"level (campaign by default; adset/ad for drill-down). {_METRICS_DESC}"
+            f"level (campaign by default; adset/ad for drill-down). {_METRICS_DESC} At "
+            "level=ad, each row also includes the creative thumbnail_url and a viewable permalink."
         ),
         inputSchema={
             "type": "object",
@@ -313,6 +350,80 @@ def _compare_tool() -> Tool:
     )
 
 
+def _breakdown_tool(
+    name: str,
+    summary: str,
+    breakdown_enum: list[str],
+    default_breakdown: str,
+) -> Tool:
+    """Build a breakdown tool definition (demographics/placements/geography share this shape)."""
+    return Tool(
+        name=name,
+        description=(
+            f"{summary} {_METRICS_DESC} One row per breakdown bucket; rates are null when their "
+            "denominator is zero."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "description": _ACCOUNT_DESC},
+                "start_date": {"type": "string", "description": _DATE_DESC},
+                "end_date": {"type": "string", "description": _DATE_DESC},
+                "breakdown": {
+                    "type": "string",
+                    "enum": breakdown_enum,
+                    "description": f"Dimension to split by (default '{default_breakdown}').",
+                },
+                "level": {
+                    "type": "string",
+                    "enum": ["account", "campaign", "adset", "ad"],
+                    "description": _LEVEL_DESC,
+                },
+            },
+            "required": ["start_date", "end_date"],
+        },
+    )
+
+
+def _demographics_tool() -> Tool:
+    """Build the demographics breakdown tool definition."""
+    return _breakdown_tool(
+        "meta_get_demographics",
+        "Meta ad performance split by audience demographics (age, gender, or both).",
+        ["age", "gender", "age,gender"],
+        "age,gender",
+    )
+
+
+def _placements_tool() -> Tool:
+    """Build the placements breakdown tool definition."""
+    return _breakdown_tool(
+        "meta_get_placements",
+        (
+            "Meta ad performance split by placement: publisher_platform (Facebook/Instagram/"
+            "Messenger/Audience Network), impression_device, or 'publisher_platform,"
+            "platform_position' for platform + position (feed/reels/stories/...). Standalone "
+            "platform_position is unavailable alongside conversion data."
+        ),
+        [
+            "publisher_platform",
+            "impression_device",
+            "publisher_platform,platform_position",
+        ],
+        "publisher_platform",
+    )
+
+
+def _geography_tool() -> Tool:
+    """Build the geography breakdown tool definition."""
+    return _breakdown_tool(
+        "meta_get_geography",
+        "Meta ad performance split by geography (country or region).",
+        ["country", "region"],
+        "country",
+    )
+
+
 @app.list_tools()
 async def list_tools() -> list[Tool]:
     """Advertise the available tools with their JSON input schemas."""
@@ -330,6 +441,9 @@ async def list_tools() -> list[Tool]:
         _budgets_tool(),
         _over_time_tool(),
         _compare_tool(),
+        _demographics_tool(),
+        _placements_tool(),
+        _geography_tool(),
     ]
 
 

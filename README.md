@@ -113,11 +113,14 @@ Register it with your MCP client (`.mcp.json`):
 | Tool | Required args | Optional args | Returns |
 |---|---|---|---|
 | `meta_list_accounts` | — | — | Canonical names + labels (no ids/tokens). |
-| `meta_get_campaign_performance` | `start_date`, `end_date` | `account`, `campaign`, `level` | Per-entity metrics (campaign default; adset/ad drill-down). |
+| `meta_get_campaign_performance` | `start_date`, `end_date` | `account`, `campaign`, `level` | Per-entity metrics (campaign default; adset/ad drill-down). At `level=ad`, rows also carry `thumbnail_url` + `permalink`. |
 | `meta_get_account_totals` | `start_date`, `end_date` | `account` | Account-wide rollup of every metric. |
 | `meta_get_budgets` | `start_date`, `end_date` | `account`, `level` | Daily/lifetime budgets + spend-vs-budget utilization. |
 | `meta_get_performance_over_time` | `start_date`, `end_date` | `account`, `interval`, `level` | Metrics bucketed by `daily`/`weekly`/`monthly`. |
 | `meta_compare_periods` | `start_date`, `end_date` | `account`, `prior_start_date`, `prior_end_date` | Per-metric current vs. prior with abs/% deltas. |
+| `meta_get_demographics` | `start_date`, `end_date` | `account`, `breakdown`, `level` | Metrics split by `age`, `gender`, or `age,gender`. |
+| `meta_get_placements` | `start_date`, `end_date` | `account`, `breakdown`, `level` | Metrics split by `publisher_platform`, `impression_device`, or `publisher_platform,platform_position` (position needs the pairing; standalone `platform_position` is rejected with conversion data). |
+| `meta_get_geography` | `start_date`, `end_date` | `account`, `breakdown`, `level` | Metrics split by `country` or `region`. |
 
 `account` is optional when exactly one account is configured; required when several are. Dates
 are absolute ISO (`YYYY-MM-DD`). `level` is one of `account`/`campaign`/`adset`/`ad`.
@@ -130,6 +133,16 @@ All figures follow Ads Manager definitions so they reconcile: `impressions`, `cl
 (= spend/conversions), `conversion_value`, and `roas` (= conversion_value/spend). Rate fields are
 `null` when their denominator is zero. `conversions`/`conversion_value` come from each account's
 configured `conversion_action`.
+
+### Breakdowns
+
+`meta_get_demographics`, `meta_get_placements`, and `meta_get_geography` return the same metric
+block split by a `breakdown` dimension — one flat row per bucket (e.g. one row per `age`×`gender`
+combination), with the dimension values prepended to each row. Conversions/ROAS are attributed
+per bucket. Use `level` to break a single campaign/ad-set/ad down rather than the whole account
+(ad-set/ad level is routed through async Insights jobs automatically). Only known-valid
+breakdown values are offered per tool; Meta rejects some breakdown/level/metric combinations, and
+any such rejection surfaces as a normal upstream error.
 
 ## Run the REST API
 
@@ -151,6 +164,9 @@ Every request needs an `X-API-Key: <REST_API_KEY>` header except `/health`.
 | `POST /v1/budgets` | `{account?, start_date, end_date, level?}` |
 | `POST /v1/performance/timeseries` | `{account?, start_date, end_date, interval?, level?}` |
 | `POST /v1/compare` | `{account?, start_date, end_date, prior_start_date?, prior_end_date?}` |
+| `POST /v1/breakdown/demographics` | `{account?, start_date, end_date, breakdown?, level?}` |
+| `POST /v1/breakdown/placements` | `{account?, start_date, end_date, breakdown?, level?}` |
+| `POST /v1/breakdown/geography` | `{account?, start_date, end_date, breakdown?, level?}` |
 
 ```bash
 curl http://127.0.0.1:8080/health

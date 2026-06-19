@@ -20,6 +20,7 @@ import structlog
 from meta_ads import metrics
 from meta_ads.errors import MetaAdsServiceError
 from meta_ads.schemas import (
+    BreakdownRow,
     BudgetPacingRow,
     PerformanceMetrics,
     PerformanceRow,
@@ -41,6 +42,13 @@ log = structlog.get_logger(__name__)
 _INSIGHTS_EDGE = "insights"
 _CAMPAIGNS_EDGE = "campaigns"
 _ADSETS_EDGE = "adsets"
+_ADS_EDGE = "ads"
+
+# Creative link fields read from the ad object to enrich ad-level performance rows.
+# ``thumbnail_url`` is a direct image; the permalink is derived from ``instagram_permalink_url``
+# (preferred) or built from ``effective_object_story_id``. ``thumbnail_width/height`` size it.
+_AD_CREATIVE_FIELDS = "id,creative{thumbnail_url,instagram_permalink_url,effective_object_story_id}"
+_AD_THUMBNAIL_SIZE = 400
 
 # Structure fields read for budget/pacing (budgets live on the objects, not the Insights edge).
 _BUDGET_FIELDS = ("id", "name", "status", "daily_budget", "lifetime_budget")
@@ -136,7 +144,8 @@ class MetaAdsService:
         Resolves ``account``, queries the Ads Insights edge at the requested ``level``
         (campaign by default; ad-set/ad for drill-down), derives every metric per Ads Manager
         definitions, and returns one flat row per entity. An optional ``campaign`` filters to a
-        single entity id.
+        single entity id. Ad-level rows are enriched with the creative ``thumbnail_url`` and a
+        ``permalink`` joined from the ad object.
         """
         resolved = self._registry.resolve(account)
         validated_level = self._validated_level(level)
@@ -144,7 +153,10 @@ class MetaAdsService:
         params = self._insights_params(validated_level, period)
 
         rows, latency_ms = self._timed_insights(resolved, params, period, validated_level)
-        shaped = self._performance_rows(rows, validated_level, resolved.conversion_action, campaign)
+        creative_by_id = self._ad_creatives(resolved) if validated_level == "ad" else None
+        shaped = self._performance_rows(
+            rows, validated_level, resolved.conversion_action, campaign, creative_by_id
+        )
         data = {
             "rows": [row.to_dict() for row in shaped],
             "row_count": len(shaped),
@@ -274,6 +286,75 @@ class MetaAdsService:
         )
         return ServiceResponse(data=data, metadata=meta, warnings=(metrics.ATTRIBUTION_NOTE,))
 
+    # -- Breakdowns (demographics / placements / geography) -------------------
+
+    def get_demographics(
+        self,
+        account: str | None,
+        start_date: str,
+        end_date: str,
+        breakdown: str = "age,gender",
+        level: str = "account",
+    ) -> ServiceResponse:
+        """Performance split by audience demographics (age, gender, or both)."""
+        validated = self._validated_breakdown(breakdown, metrics.DEMOGRAPHIC_BREAKDOWNS)
+        return self._breakdown_report(account, start_date, end_date, validated, level)
+
+    def get_placements(
+        self,
+        account: str | None,
+        start_date: str,
+        end_date: str,
+        breakdown: str = "publisher_platform",
+        level: str = "account",
+    ) -> ServiceResponse:
+        """Performance split by placement (platform, position, or device)."""
+        validated = self._validated_breakdown(breakdown, metrics.PLACEMENT_BREAKDOWNS)
+        return self._breakdown_report(account, start_date, end_date, validated, level)
+
+    def get_geography(
+        self,
+        account: str | None,
+        start_date: str,
+        end_date: str,
+        breakdown: str = "country",
+        level: str = "account",
+    ) -> ServiceResponse:
+        """Performance split by geography (country or region)."""
+        validated = self._validated_breakdown(breakdown, metrics.GEOGRAPHY_BREAKDOWNS)
+        return self._breakdown_report(account, start_date, end_date, validated, level)
+
+    def _breakdown_report(
+        self,
+        account: str | None,
+        start_date: str,
+        end_date: str,
+        breakdown: str,
+        level: str,
+    ) -> ServiceResponse:
+        """Shared path for all breakdown tools: Insights split by ``breakdown`` at ``level``.
+
+        ``breakdown`` is already validated by the calling public method. Resolves the account,
+        validates the level, queries the Insights edge with the ``breakdowns`` parameter
+        (auto-routed sync/async by ``_timed_insights``), and shapes one ``BreakdownRow`` per
+        returned bucket.
+        """
+        resolved = self._registry.resolve(account)
+        validated_level = self._validated_level(level)
+        period = self._validated_period(start_date, end_date)
+        params = self._insights_params(validated_level, period, breakdowns=breakdown)
+
+        rows, latency_ms = self._timed_insights(resolved, params, period, validated_level)
+        shaped = self._breakdown_rows(rows, validated_level, breakdown, resolved.conversion_action)
+        data = {
+            "breakdown": breakdown,
+            "level": validated_level,
+            "rows": [row.to_dict() for row in shaped],
+            "row_count": len(shaped),
+        }
+        meta = self._meta(resolved, period, rows, latency_ms)
+        return ServiceResponse(data=data, metadata=meta, warnings=(metrics.ATTRIBUTION_NOTE,))
+
     # -- Validation -----------------------------------------------------------
 
     def _validated_period(self, start_date: str, end_date: str) -> ReportPeriod:
@@ -333,6 +414,17 @@ class MetaAdsService:
             )
         return increment
 
+    def _validated_breakdown(self, breakdown: str, allowed: frozenset[str]) -> str:
+        """Return ``breakdown`` when it is in the tool's allowed set, else raise an error."""
+        if breakdown not in allowed:
+            options = ", ".join(sorted(allowed))
+            raise MetaAdsServiceError(
+                "INVALID_ARGUMENT",
+                f"breakdown {breakdown!r} is not one of: {options}",
+                http_status=400,
+            )
+        return breakdown
+
     def _prior_period(
         self,
         current: ReportPeriod,
@@ -367,8 +459,9 @@ class MetaAdsService:
         period: ReportPeriod,
         *,
         time_increment: str | None = None,
+        breakdowns: str | None = None,
     ) -> dict:
-        """Build the Insights query params for a level/period (and optional time bucketing)."""
+        """Build the Insights query params for a level/period (and optional bucketing/breakdown)."""
         params: dict = {
             "level": level,
             "time_range": json.dumps({"since": period.start_date, "until": period.end_date}),
@@ -377,6 +470,8 @@ class MetaAdsService:
         }
         if time_increment is not None:
             params["time_increment"] = time_increment
+        if breakdowns is not None:
+            params["breakdowns"] = breakdowns
         return params
 
     def _should_run_async(self, level: str, period: ReportPeriod) -> bool:
@@ -441,10 +536,17 @@ class MetaAdsService:
         level: str,
         conversion_action: str | None,
         entity_filter: str | None,
+        creative_by_id: dict[str, dict[str, str | None]] | None = None,
     ) -> list[PerformanceRow]:
-        """Map Insights rows to ``PerformanceRow`` at the given level, optionally filtered by id."""
+        """Map Insights rows to ``PerformanceRow`` at the given level, optionally filtered by id.
+
+        ``creative_by_id`` (ad level only) attaches each ad's creative links to its row.
+        """
         identity = metrics.identity_fields(level)
-        shaped = [self._performance_row(row, level, identity, conversion_action) for row in rows]
+        shaped = [
+            self._performance_row(row, level, identity, conversion_action, creative_by_id)
+            for row in rows
+        ]
         result = [row for row in shaped if row is not None]
         if entity_filter is None:
             return result
@@ -456,6 +558,7 @@ class MetaAdsService:
         level: str,
         identity: tuple[str, str] | None,
         conversion_action: str | None,
+        creative_by_id: dict[str, dict[str, str | None]] | None = None,
     ) -> PerformanceRow | None:
         """Build one ``PerformanceRow`` from an Insights row (None if it lacks an entity id)."""
         entity_id: str | None = None
@@ -466,7 +569,90 @@ class MetaAdsService:
             if entity_id is None:
                 return None
         block = metrics.build_performance_metrics(row, conversion_action)
-        return PerformanceRow(level=level, id=entity_id, name=entity_name, metrics=block)
+        creative = creative_by_id.get(entity_id) if creative_by_id and entity_id else None
+        return PerformanceRow(
+            level=level, id=entity_id, name=entity_name, metrics=block, creative=creative
+        )
+
+    def _ad_creatives(self, account: AccountConfig) -> dict[str, dict[str, str | None]]:
+        """Return ``{ad_id: {thumbnail_url, permalink}}`` for the account's ads (creative join).
+
+        Reads the creative link fields from the account's ad objects so ad-level performance rows
+        can carry a thumbnail and a viewable permalink. Best-effort: ads without a creative or id
+        are skipped, and the join leaves a performance row's ``creative`` unset when absent.
+        """
+        objects = self._client.get_paginated(
+            account.access_token,
+            f"/{account.account_id}/{_ADS_EDGE}",
+            {
+                "fields": _AD_CREATIVE_FIELDS,
+                "thumbnail_width": _AD_THUMBNAIL_SIZE,
+                "thumbnail_height": _AD_THUMBNAIL_SIZE,
+                "limit": _INSIGHTS_LIMIT,
+            },
+        )
+        creatives: dict[str, dict[str, str | None]] = {}
+        for obj in objects:
+            ad_id = _opt_str(obj.get("id"))
+            creative = obj.get("creative")
+            if ad_id is None or not isinstance(creative, dict):
+                continue
+            creatives[ad_id] = {
+                "thumbnail_url": _opt_str(creative.get("thumbnail_url")),
+                "permalink": self._creative_permalink(creative),
+            }
+        return creatives
+
+    def _creative_permalink(self, creative: dict) -> str | None:
+        """Return a viewable ad permalink: Instagram link if present, else a Facebook post URL."""
+        instagram = _opt_str(creative.get("instagram_permalink_url"))
+        if instagram is not None:
+            return instagram
+        story_id = _opt_str(creative.get("effective_object_story_id"))
+        if story_id is not None:
+            return f"https://www.facebook.com/{story_id}"
+        return None
+
+    def _breakdown_rows(
+        self,
+        rows: list[dict],
+        level: str,
+        breakdown: str,
+        conversion_action: str | None,
+    ) -> list[BreakdownRow]:
+        """Map Insights rows to ``BreakdownRow`` records, reading identity + dimension keys."""
+        identity = metrics.identity_fields(level)
+        keys = metrics.breakdown_keys(breakdown)
+        shaped = [
+            self._breakdown_row(row, level, identity, keys, conversion_action) for row in rows
+        ]
+        return [row for row in shaped if row is not None]
+
+    def _breakdown_row(
+        self,
+        row: dict,
+        level: str,
+        identity: tuple[str, str] | None,
+        keys: list[str],
+        conversion_action: str | None,
+    ) -> BreakdownRow | None:
+        """Build one ``BreakdownRow`` (None if a non-account level row lacks its entity id)."""
+        entity_id: str | None = None
+        entity_name: str | None = None
+        if identity is not None:
+            entity_id = _opt_str(row.get(identity[0]))
+            entity_name = _opt_str(row.get(identity[1]))
+            if entity_id is None:
+                return None
+        dimensions = {key: str(row.get(key, "")) for key in keys}
+        block = metrics.build_performance_metrics(row, conversion_action)
+        return BreakdownRow(
+            level=level,
+            id=entity_id,
+            name=entity_name,
+            breakdowns=dimensions,
+            metrics=block,
+        )
 
     def _account_total_row(
         self,

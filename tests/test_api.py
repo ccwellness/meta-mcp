@@ -199,6 +199,56 @@ class TestOtherEndpoints:
         )
 
 
+class TestBreakdownEndpoints:
+    def test_demographics_forwards_breakdown_and_level(
+        self, client, mock_service, performance_response
+    ):
+        mock_service.get_demographics.return_value = performance_response
+        response = _post(
+            client,
+            "/v1/breakdown/demographics",
+            {
+                "account": "acme",
+                "start_date": "2025-01-01",
+                "end_date": "2025-01-31",
+                "breakdown": "age",
+                "level": "campaign",
+            },
+        )
+        assert response.status_code == 200
+        mock_service.get_demographics.assert_called_once_with(
+            "acme", "2025-01-01", "2025-01-31", "age", "campaign"
+        )
+
+    def test_placements_defaults(self, client, mock_service, performance_response):
+        mock_service.get_placements.return_value = performance_response
+        _post(
+            client,
+            "/v1/breakdown/placements",
+            {"start_date": "2025-01-01", "end_date": "2025-01-31"},
+        )
+        mock_service.get_placements.assert_called_once_with(
+            None, "2025-01-01", "2025-01-31", "publisher_platform", "account"
+        )
+
+    def test_geography_defaults(self, client, mock_service, performance_response):
+        mock_service.get_geography.return_value = performance_response
+        _post(
+            client,
+            "/v1/breakdown/geography",
+            {"start_date": "2025-01-01", "end_date": "2025-01-31"},
+        )
+        mock_service.get_geography.assert_called_once_with(
+            None, "2025-01-01", "2025-01-31", "country", "account"
+        )
+
+    def test_demographics_missing_start_date_returns_400(self, client, mock_service):
+        response = _post(client, "/v1/breakdown/demographics", {"end_date": "2025-01-31"})
+        assert response.status_code == 400
+        assert json.loads(response.data)["error"]["code"] == "INVALID_ARGUMENT"
+        mock_service.get_demographics.assert_not_called()
+
+
 class TestNoTokenLeakInRESTErrors:
     def test_auth_failure_has_no_token_pattern(self, client):
         response = client.get("/v1/accounts", headers={"X-API-Key": "EAAGsecretattempt"})
