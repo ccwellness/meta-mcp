@@ -9,6 +9,13 @@ hosted/team use.
 Accounts are addressed by short **canonical names** (e.g. `acme`); access tokens live only in a
 local `.env`, never in chat, code, logs, or responses.
 
+## Documentation
+
+- **[docs/TOOLSET_GUIDE.md](docs/TOOLSET_GUIDE.md)** — every tool, what it does, and the metrics
+  available from each (start here to use the tools).
+- **[docs/BRD.md](docs/BRD.md)** — business requirements, as built.
+- **[docs/TRD.md](docs/TRD.md)** — technical architecture and decisions, as built.
+
 ## Architecture
 
 ```
